@@ -22,6 +22,7 @@ TESTS = [
     ("test_vehicle.py",         "機体の切り替え (機体ごとの設定・キャリブレーション)"),
     ("test_heading_fusion.py",  "方位の融合 (地磁気 + GPS)"),
     ("test_goal_vision.py",     "カメラの色検知・超音波の 0m 判定"),
+    ("test_motion_smooth.py",   "ソフトストップ・カメラの別スレッド起動・なめらかな操舵・ロスタイム削減"),
     ("test_stuck_recovery.py",  "スタック検知と回避"),
     ("test_phase4_sim.py",      "Phase4 (GPS 誘導) シミュレーション"),
     ("test_phase5_sim.py",      "Phase5 (カメラ最終接近) シミュレーション"),

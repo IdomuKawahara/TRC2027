@@ -159,9 +159,8 @@ main2.py からの主な変更 (★main6, 分割前の main6.py で実施):
     nohup python3 /home/pi/TRC2027/main/main.py > /home/pi/TRC2027/logs/nohup.log 2>&1 &
     # ↑ これで SSH が切れてもミッションが継続する
 
-モータピン (BCM) ← test_run.py と統一:
-    PWMA=13  AIN1=5  AIN2=6
-    PWMB=18  BIN1=23 BIN2=24  STBY=11
+モータピン (BCM): main/mission/config.py の PIN_* を参照
+    (A = 右モータ: PWMA=18 AIN1=24 AIN2=23 / B = 左モータ: PWMB=13 BIN1=6 BIN2=5 / STBY=11)
 
 センサ:
     BNO055   (I2C, NDOF)    ← test_finishv.py / fall.py と統一
@@ -176,7 +175,7 @@ import time
 
 from mission import config as C
 from mission import state as st
-from mission.logger import log, save_log
+from mission.logger import log, save_log, stop_blink
 from mission.navigation import calc_distance
 from mission.phase0_init import phase0_init
 from mission.phase1_fall import phase1_fall_detection
@@ -272,6 +271,7 @@ def main():
     finally:
         motor.close()
         sonar.close()
+        stop_blink()          # 裏で続いている点滅を止めてから LED を閉じる
         led.off()
         led.close()
         save_log(log_path)

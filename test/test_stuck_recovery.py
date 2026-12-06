@@ -226,6 +226,19 @@ class SimMotor:
 
     apply_diff = mission_facade.hardware.MotorController.apply_diff
 
+    def drive(self, right, left, label="DRIVE"):
+        """なめらかな操舵の出力を、罠の判定用に従来の指令に置き換える。"""
+        if right >= 0.9 and left >= 0.9:
+            c = "FORWARD"
+        elif left == 0.0:
+            c = "LEFT"           # 右タイヤだけ = 左旋回
+        elif right == 0.0:
+            c = "RIGHT"
+        else:
+            c = "LEFT_WEAK" if right > left else "RIGHT_WEAK"
+        self._set(c)
+        return label
+
 
 class SimBNO:
     BASE = 0.3

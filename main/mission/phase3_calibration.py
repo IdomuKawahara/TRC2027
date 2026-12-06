@@ -49,6 +49,14 @@ def phase3_gps_stabilize(start_time: float):
         log_sensor_row(time.time() - start_time, "GPS_WAIT_CALIB")
         time.sleep(1.0)
 
+    if C.GPS_CALIB_SAMPLE_SEC <= 0:
+        # ★変更 (2026-12-06): 平均位置は誘導に使っていないので、今の位置をログに出すだけ (待たない)
+        if st.g_gps_valid:
+            log(f"[Phase3] GPS 位置: LAT={st.g_gps_lat:.6f} LNG={st.g_gps_lng:.6f}  "
+                f"目標までの距離={calc_distance(st.g_gps_lat, st.g_gps_lng):.2f} m  "
+                f"方位={calc_target_bearing(st.g_gps_lat, st.g_gps_lng):.1f}°")
+        return
+
     lat_samples, lng_samples = [], []
     t_sample_start = time.time()
     while (time.time() - t_sample_start < C.GPS_CALIB_SAMPLE_SEC

@@ -20,7 +20,8 @@ from .state import mark_sensor_fail, mark_sensor_ok
 from .logger import blink_led, log, log_data_status, log_sensor_row
 from .hardware import MotorController, SonarSensor
 from .stuck import StuckDetector, StuckRecovery
-from .navigation import calc_azimuth_with_front, calc_direction_diff, calc_distance, calc_target_bearing
+from .navigation import (calc_azimuth_with_front, calc_direction_diff, calc_distance, calc_target_bearing,
+                         SmoothSteering)
 from .camera import make_camera, make_goal_detector
 
 # ─── Phase 4: GPS 誘導走行 + スタック検知・回避 ──────────────────────────────
@@ -119,6 +120,8 @@ def phase4_guided_run(bno: BNO055, sonar: SonarSensor,
     last_turn_dir = None   # 直前に旋回していた方向 ("L" or "R")。前進中などは更新しない
     last_nav_report_time = p4_start  # 目標距離・方位ずれのまとめログ用
     motor_cmd = "FORWARD"  # ★追加: スタック判定で「前進中か」を見るため、ループ開始前に初期化しておく
+    smooth_steer = (C.NAV_STEER_MODE == "smooth")   # ★追加 (2026-12-06): なめらかな操舵
+    steering = SmoothSteering()
 
     # ★改善: スタック検知/回避は mission/stuck.py (段差型は後退→回転、轍型はツイスト→ロッキング)
     detector = StuckDetector(baseline_horiz_acc)
@@ -186,7 +189,12 @@ def phase4_guided_run(bno: BNO055, sonar: SonarSensor,
                         watcher = gv.ConeWatcher(make_camera(), make_goal_detector(),
                                                  interval=C.CAM_P4_INTERVAL_SEC,
                                                  threaded=C.CAM_P4_THREADED, clock=time.time)
-                        if not watcher.start():
+                        if C.CAM_P4_THREADED:
+                            # ★変更 (2026-12-06): 起動 (数秒) は別スレッド。その間も GPS 誘導を続ける
+                            #   (以前はここで起動が終わるまで待ち、モータは直前の指令のまま走り続けていた)
+                            watcher.start_async()
+                            log("[Phase4] カメラを起動中です (起動が終わるまで GPS 誘導を続けます)")
+                        elif not watcher.start():
                             raise RuntimeError(watcher.camera.last_error)
                     except Exception as e:
                         log(f"[Phase4][WARN] カメラを起動できません ({e}) → GPS だけで誘導します", "WARN")
@@ -194,12 +202,21 @@ def phase4_guided_run(bno: BNO055, sonar: SonarSensor,
                             watcher.close()
                         watcher = None
                         cam_p4_failed = True
-                elif watcher is not None and distance > C.CAM_P4_DEACTIVATE_RADIUS_M:
+                elif watcher is not None and watcher.state == "failed":
+                    log(f"[Phase4][WARN] カメラを起動できません ({watcher.error}) → GPS だけで誘導します", "WARN")
+                    watcher.close()
+                    watcher = None
+                    cam_p4_failed = True
+                elif (watcher is not None and not watcher.starting
+                      and distance > C.CAM_P4_DEACTIVATE_RADIUS_M):
                     log(f"[Phase4] ゴールから {distance:.1f} m 離れたのでカメラを止めます")
                     watcher.close()
                     watcher = None
                     cone_lock.reset()
-            if watcher is not None:
+            if watcher is not None and watcher.state == "running":
+                if not getattr(watcher, "_announced", False):
+                    watcher._announced = True
+                    log("[Phase4] カメラの起動が終わりました → ゴールの見張りを始めます")
                 got = watcher.latest()
                 if got is not None and got[2] != last_cone_seq:
                     det, _, last_cone_seq = got
@@ -257,12 +274,15 @@ def phase4_guided_run(bno: BNO055, sonar: SonarSensor,
             # ── モータ制御 ──
             if in_recovery:
                 motor_cmd = "RECOVERING"
+                steering.reset()
             elif not st.g_gps_valid:
                 motor.stop()
                 motor_cmd = "GPS_WAIT"
+                steering.reset()
             elif stuck_confirmed:
                 motor.stop()
                 motor_cmd = "STUCK_STOP"
+                steering.reset()
                 # 別スレッドで回復動作 (メインループをブロックしないため)。
                 # ★改善: スレッドが動き出す前に次の周期が来ても二重に起動しないよう、
                 #        フラグはここで立てる
@@ -270,6 +290,10 @@ def phase4_guided_run(bno: BNO055, sonar: SonarSensor,
                 recovery_thread = threading.Thread(target=do_recovery, daemon=True,
                                                    args=(stuck_reason, detector.kind_hint))
                 recovery_thread.start()
+            elif smooth_steer:
+                # ★変更 (2026-12-06): ずれに比例して内側のタイヤを少しずつ遅くする (蛇行対策)
+                right, left, label = steering.update(diff, loop_start)
+                motor_cmd = motor.drive(right, left, label)
             else:
                 motor_cmd = motor.apply_diff(diff)
 

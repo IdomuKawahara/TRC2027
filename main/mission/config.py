@@ -34,8 +34,8 @@ VEHICLES = ("honban", "old")   # 使える機体の名前 (新しい機体を足
 # ===========================================================================
 
 # --- 目標座標 ---------------------------------------------------------------
-TARGET_LAT =  38.26052      # 目標緯度  [度]
-TARGET_LNG = 140.8544151    # 目標経度  [度]
+TARGET_LAT =  38.260558      # 目標緯度  [度]
+TARGET_LNG = 140.854400    # 目標経度  [度]
 # ★変更: この距離以内になったら Phase4 (GPS誘導走行) を終了し、
 #        Phase5 (超音波センサによる最終接近) へ移行する。
 #        最終的な「0距離」への接近は GPS ではなく Phase5 の超音波センサで行う。
@@ -82,8 +82,8 @@ MAG_SITE_RESOLVED, MAG_DECLINATION = _resolve_mag_declination(
     MAG_SITE, TARGET_LAT, TARGET_LNG, MAG_DECLINATION_OVERRIDE)   # [度]  西偏 → 負値
 
 # --- Phase 1: 落下検知 -------------------------------------------------------
-FALL_THRESHOLD       = 3.0  # [m/s²]  合成加速度ノルムがこれ以下 → 落下中
-FALL_COUNT_THRESHOLD = 8    # 連続カウント数
+FALL_THRESHOLD       = 5.0  # [m/s²]  合成加速度ノルムがこれ以下 → 落下中
+FALL_COUNT_THRESHOLD = 5    # 連続カウント数
 FALL_TIMEOUT_SEC     = 7 * 60  # [s]  7 分でタイムアウト
 
 # --- Phase 2: 初期後退 + 停止 + 前進 ------------------------------------------
@@ -163,11 +163,20 @@ FIG8_SPIN_SEC = 8.0    # [s]  片方向にスピンし続ける秒数。機体�
 GPS_MIN_SATS          = 4     # [個]  この衛星捕捉数以上で Fix を信頼する
 GPS_CALIB_TIMEOUT_SEC = 60.0  # [s]   GPS Fix 安定化待機の最大秒数
 GPS_CALIB_SAMPLES     = 10    # [個]  平均化に使う最大サンプル数
-GPS_CALIB_SAMPLE_SEC  = 8.0   # [s]   サンプル収集を行う秒数
+GPS_CALIB_SAMPLE_SEC  = 0.0   # [s]   サンプル収集を行う秒数。★変更 (2026-12-06): 8 → 0
+                              #       平均位置はログに出すだけで誘導には使っていなかったので省略 (約 5 秒のロス削減)。
+                              #       0 のときは今の位置を 1 回ログに出す
 
 # --- LED: フェーズ切り替え通知 -----------------------------------------------
 LED_BLINK_SEC      = 10.0   # [s]  フェーズ切り替え時の点滅継続時間
 LED_BLINK_INTERVAL = 0.3    # [s]  点滅の ON/OFF 半周期
+# ★追加 (2026-12-06): ロスタイム削減。以前は点滅が終わるまで (10 秒) 何もせず待っていた
+#   (Phase1〜5 の開始ごと = 1 回の走行で約 40〜50 秒のロス)。今は点滅を裏で続けながら
+#   すぐにそのフェーズの処理を始める。ここに書いたフェーズだけは従来どおり点滅が終わるまで待つ。
+#   Phase2 は「Phase1 で落下 (放出) を検知 → 点滅 10 秒 → 後退」の流れで、この 10 秒が
+#   着地して落ち着くまでの待ちを兼ねている可能性があるため、従来どおり待つ (Phase2 は変更しない約束)。
+#   地上試験で問題ないと分かったら () にすると、Phase2 の 10 秒も無くなる。
+LED_BLINK_WAIT_PHASES = (2,)
 
 # --- Phase 4: 誘導走行 -------------------------------------------------------
 LOOP_DT      = 0.1          # [s]  制御ループ周期
@@ -192,6 +201,19 @@ ANGLE_TURN_STRONG = 45.0    # [度]  これ以上の角度差で強旋回
 #        機体が回頭して |diff| がこの閾値を下回ったら、通常通り
 #        diff の符号に応じた最短方向への旋回に自動的に切り替わる。
 ANGLE_180_PREFER_RIGHT_DEG = 170.0   # [度]  |diff| がこれ以上なら右回転で統一
+
+# ★追加 (2026-12-06): なめらかな操舵 (グネグネ走行の対策)
+#   従来 (legacy) は「前進 / 弱旋回 (内側 50%) / 強旋回 (内側停止)」の 3 段階を 0.1 秒ごとに
+#   切り替えていたため、方位が数度ぶれるだけで段階が行き来し、蛇行していた。
+#   smooth は、ずれの角度に比例して内側のタイヤを少しずつ遅くし、出力の変化の速さにも
+#   上限を付ける (mission/navigation.py の SmoothSteering)。
+NAV_STEER_MODE        = "smooth"  # "smooth" (なめらか) / "legacy" (従来の 3 段階)
+STEER_STRAIGHT_DEG    = 5.0     # [度]  ずれがこれ以内ならまっすぐ (両輪同じ出力)
+STEER_FULL_DEG        = 60.0    # [度]  ずれがこれで内側のタイヤが STEER_MIN_INNER まで下がる (間は比例)
+STEER_MIN_INNER       = 0.30    # [-]   弧を描いて曲がるときの内側のタイヤの最小出力 (外側に対する比)
+STEER_SPIN_ENTER_DEG  = 90.0    # [度]  ずれがこれ以上なら、片輪を止めて大きく向きを変える
+STEER_SPIN_EXIT_DEG   = 60.0    # [度]  大きく向きを変えている途中は、これ未満になるまで続ける (行き来しない)
+STEER_SLEW_PER_SEC    = 1.5     # [1/s] 内側のタイヤの出力が 1 秒に変われる量 (急な変化を防ぐ)
 
 # スタック検知
 # ★変更: 誤検知(実際はスタックしていないのに検知してしまう)対策として、
@@ -259,7 +281,7 @@ NAV_REPORT_INTERVAL_SEC = 5.0  # [s]
 #        能動的に対象物へ機体を向けていく方式に変更した。
 #        (超音波センサは指向性があるため、旋回してその方向の距離が短く
 #        なるほど、その方向に対象物が存在する可能性が高いという前提)
-FINAL_STOP_DIST_M      = 0.05   # [m]  この距離以下で最終接近完了 (ゴール)
+FINAL_STOP_DIST_M      = 0.10   # [m]  この距離以下で最終接近完了 (ゴール)
 FINAL_SCAN_SEC          = 0.3   # [s]  左/右それぞれの旋回スキャンにかける時間
 FINAL_APPROACH_TIMEOUT_SEC = 5 * 60  # [s]  Phase5 の安全タイムアウト (5分)
 FINAL_NAV_REPORT_INTERVAL_SEC = 3.0  # [s]  距離・方位ずれのまとめログ周期
@@ -331,7 +353,7 @@ CAM_REPORT_INTERVAL_SEC = 3.0     # [s]  まとめログの周期
 # cansat-system mission/goal.py と同じく「停止した状態で」複数回測り、中央値と
 # ばらつきで判定する (走行中の 1 回の値では判定しない)。
 GOAL_CHECK_TRIGGER_DIST_M = 0.40  # [m]  走行中の超音波がこれ以下 & 正面にゴール → 停止して確認
-GOAL_SONAR_DIST_M      = 0.08     # [m]  中央値がこれ以下 → 0m 直前 (★超音波の取り付け位置に合わせて調整)
+GOAL_SONAR_DIST_M      = 0.12     # [m]  中央値がこれ以下 → 0m 直前 (★超音波の取り付け位置に合わせて調整)
 GOAL_SONAR_SAMPLES     = 5        # [回] 確認時に測る回数
 GOAL_SONAR_MIN_VALID   = 3        # [回] 有効値がこれ未満なら判定しない
 GOAL_SONAR_MAX_SPREAD_M = 0.05    # [m]  有効値の max-min がこれを超えたら不安定とみなす
@@ -339,7 +361,7 @@ GOAL_SONAR_INTERVAL_SEC = 0.06    # [s]  HC-SR04 の測定間隔 (残響を避�
 GOAL_SETTLE_SEC        = 0.3      # [s]  確認前の静止待ち
 GOAL_BACKOFF_SEC       = 0.25     # [s]  不感帯対策の後退パルス
 GOAL_BACKOFF_CONFIRM_DIST_M = 0.20  # [m]  後退して測り直したときにこれ以下なら目の前にゴールあり
-GOAL_FINAL_PUSH_SEC    = 0.30     # [s]  確認後に接触させるための最終前進 (0 で押し込まない)
+GOAL_FINAL_PUSH_SEC    = 1.00     # [s]  確認後に接触させるための最終前進 (0 で押し込まない)
 GOAL_PUSH_TOLERANCE_M  = 0.05     # [m]  押し込み後に GOAL_SONAR_DIST_M + これ を超えたら失敗
 GOAL_MAX_BLIND_RETRIES = 4        # [回] 不感帯→後退確認の失敗がこれを超えたら少し下がって再接近
 GOAL_MAX_CONTACT_FAR   = 5        # [回] 「カメラは接触寸前なのに超音波は遠い」がこれだけ続いたら
@@ -387,6 +409,14 @@ RAMP_END_DUTY        = 1.0   # [-] 連続動作を続けた末の最終デュー
 RAMP_DURATION_SEC    = 3.0   # [s] START → END まで引き上げるのにかける時間
 RAMP_UPDATE_INTERVAL_SEC = 0.2  # [s] バックグラウンドでデューティ比を再計算・反映する周期
 
+# ★追加 (2026-12-06): ソフトストップ (止まるときに前につんのめる対策)
+#   stop() で、いきなり 0 にせず STOP_RAMP_SEC 秒かけて出力を下げてから止める。
+#   STOP_RAMP_MIN_MOVE_SEC 秒より短い動き (Phase5 の小刻みな旋回パルスなど) は、
+#   速度が出ておらず、滑らせると回る角度が変わるので、従来どおりすぐ止める。
+STOP_RAMP_SEC          = 0.4   # [s] 出力を 0 まで下げる時間 (0 で従来どおり即停止)
+STOP_RAMP_MIN_MOVE_SEC = 0.5   # [s] これ以上動き続けていたときだけゆっくり止める
+STOP_RAMP_STEP_SEC     = 0.04  # [s] 出力を下げる刻み
+
 # 弱旋回側 (turn_left_weak / turn_right_weak) の出力は、従来
 # MOTOR_SPEED(0.8) に対して SPEED_WEAK(0.4) = 50% の比率だった。
 # ソフトスタートを導入した後も同じ比率を保つよう、強旋回側の
@@ -399,13 +429,18 @@ WEAK_RATIO  = SPEED_WEAK / RAMP_START_DUTY  # [-] 強旋回側に対する弱旋
 #        backward=後退として動作し、取り付け向きの補正は BNO055 の
 #        Axis Remap (BNO_ORIENTATION) だけに一本化する。
 
-# モータピン (BCM) ← test_run.py / test_avoid.py と統一
-PIN_PWMA = 13
-PIN_AIN1 =  6
-PIN_AIN2 =  5
-PIN_PWMB = 18
-PIN_BIN1 = 24
-PIN_BIN2 = 23
+# モータピン (BCM)。A = 右モータ、B = 左モータ (mission/hardware.py の MotorController)。
+# ★2026-11-29 変更: tools/motor_test.py で、前進・後退は正しいが左右の旋回が逆だった
+#   (A 左旋回で右に曲がった = A のピンが実際には左モータにつながっていた) ため、
+#   A の組 (PWM, IN1, IN2) と B の組を丸ごと入れ替えた。
+#   旧: PWMA=13 AIN1=6 AIN2=5 / PWMB=18 BIN1=24 BIN2=23
+#   過去機体・本番機とも同じピン配置の想定 (違う機体は config.py の一番下に書く)。
+PIN_PWMA = 18
+PIN_AIN1 = 24
+PIN_AIN2 = 23
+PIN_PWMB = 13
+PIN_BIN1 =  6
+PIN_BIN2 =  5
 PIN_STBY = 11
 
 # LED
@@ -505,29 +540,29 @@ if VEHICLE == "old":
     # ── 1. 配線 (BCM ピン番号) ──────────────────────────────────────
     # 前進させたら後ろに進む   → その側の IN1 と IN2 を入れ替える
     # 右に曲がるはずが左に曲がる → A (右モータ) と B (左モータ) の組を丸ごと入れ替える
-    # PIN_PWMA = 13
-    # PIN_AIN1 = 6
-    # PIN_AIN2 = 5
-    # PIN_PWMB = 18
-    # PIN_BIN1 = 24
-    # PIN_BIN2 = 23
+    # PIN_PWMA = 18
+    # PIN_AIN1 = 24
+    # PIN_AIN2 = 23
+    # PIN_PWMB = 13
+    # PIN_BIN1 = 6
+    # PIN_BIN2 = 5
     # PIN_STBY = 11
     # PIN_TRIG = 8          # 超音波
     # PIN_ECHO = 7
     # LED_PIN  = 21
 
     # ── 2. センサの有無・取り付け向き ───────────────────────────────
-    # BMP180_REQUIRED = False   # 気圧センサが付いていない
+    BMP180_REQUIRED = False   # 気圧センサが付いていない
     # BNO_ORIENTATION = 1       # BNO055 の取り付け向き 1〜4 (0°/90°/180°/270°)
     # CAM_ROTATE_180  = False   # カメラを正立で付けている (本番機は上下逆 = True)
     # CAM_P4_ENABLE   = False   # カメラが付いていない (Phase5 は自動で超音波スキャンに切り替わる)
 
     # ── 3. 走り方の違い (tools/vehicle_measure.py で測って決める) ─────
-    # FIG8_SPIN_SEC             = 8.0    # Phase3 のスピン。最低 1 回転できる秒数
-    # CAM_SEARCH_TURN_SEC       = 0.25   # Phase5 の探索: 1 回の旋回パルスの秒数
-    # CAM_SEARCH_PULSES_PER_LAP = 24     # 地磁気が読めないとき、1 周とみなす回数
+    FIG8_SPIN_SEC = 5.3    # vehicle_measure.py で測定 (2026-11-29)
+    CAM_SEARCH_TURN_SEC = 0.8    # vehicle_measure.py で測定 (2026-11-29)
+    CAM_SEARCH_PULSES_PER_LAP = 74    # vehicle_measure.py で測定 (2026-11-29)
     # HEADING_COG_MIN_SPEED_MPS = 0.30   # 走行速度の 6 割くらい。機体がこれより遅いと GPS 方位が使われない
-    # STUCK_SPIN_GYRO_DPS       = 25.0   # 旋回速度の 3〜4 割
+    STUCK_SPIN_GYRO_DPS = 31.0    # vehicle_measure.py で測定 (2026-11-29)
 
     # ── 4. 超音波の取り付け位置 ──────────────────────────────────────
     # GOAL_SONAR_DIST_M = 0.08   # 機体の先端がゴールに触れたときの超音波の値 + 2〜3cm
@@ -535,6 +570,7 @@ if VEHICLE == "old":
     # ── 5. 地上試験を短くする (本番機の値は変わらない) ───────────────
     # FALL_TIMEOUT_SEC = 20      # 落下検知の待ち時間 (本番は 420 秒)
     # LED_BLINK_SEC    = 2.0     # フェーズ切り替えの LED 点滅 (本番は 10 秒)
+    CAM_SEARCH_MAX_PULSES_PER_LAP = 148    # vehicle_measure.py で測定 (2026-11-29)
     pass
 
 

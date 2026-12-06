@@ -155,6 +155,7 @@ class MotorController:
         self._duty_scale_b           = 1.0    # 左モータ: 現在デューティに対する倍率
         self._last_duty_pct_reported = None   # ログ間引き用 (5%刻みでのみ報告)
         self._closed                 = False
+        self._move_gen               = 0      # 動作を始めるたびに増える (ソフトストップ中に次の動作が来たら中断するため)
         self._ramp_thread = threading.Thread(target=self._ramp_loop, daemon=True)
         self._ramp_thread.start()
 
@@ -191,16 +192,14 @@ class MotorController:
                 move_start = self._move_start_time
                 scale_a    = self._duty_scale_a
                 scale_b    = self._duty_scale_b
+                if move_start is not None:
+                    elapsed = time.time() - move_start
+                    duty = self._duty_at(elapsed)
+                    # ★変更: ロックの中で書く (stop() の直後に古い値で上書きしないため)
+                    self._pwm_a.value = max(0.0, min(1.0, duty * scale_a))
+                    self._pwm_b.value = max(0.0, min(1.0, duty * scale_b))
 
             if move_start is not None:
-                elapsed = time.time() - move_start
-                if elapsed >= C.RAMP_DURATION_SEC:
-                    duty = C.RAMP_END_DUTY
-                else:
-                    duty = C.RAMP_START_DUTY + (C.RAMP_END_DUTY - C.RAMP_START_DUTY) * (elapsed / C.RAMP_DURATION_SEC)
-
-                self._pwm_a.value = max(0.0, min(1.0, duty * scale_a))
-                self._pwm_b.value = max(0.0, min(1.0, duty * scale_b))
 
                 # ── 5%刻みでのみログ出力し、ログが埋まらないようにする ──
                 pct = round(duty * 100)
@@ -211,6 +210,13 @@ class MotorController:
                         f"右倍率={scale_a:.2f} 左倍率={scale_b:.2f})")
 
             time.sleep(C.RAMP_UPDATE_INTERVAL_SEC)
+
+    @staticmethod
+    def _duty_at(elapsed: float) -> float:
+        """動き始めてから elapsed 秒後のデューティ比 (ソフトスタートのカーブ)。"""
+        if elapsed >= C.RAMP_DURATION_SEC:
+            return C.RAMP_END_DUTY
+        return C.RAMP_START_DUTY + (C.RAMP_END_DUTY - C.RAMP_START_DUTY) * (elapsed / C.RAMP_DURATION_SEC)
 
     def _start_move(self, scale_a: float, scale_b: float):
         """
@@ -225,6 +231,7 @@ class MotorController:
         停止側は 0.0 を指定する。
         """
         with self._ramp_lock:
+            self._move_gen += 1
             if self._move_start_time is None:
                 self._move_start_time = time.time()
                 self._last_duty_pct_reported = None
@@ -252,12 +259,36 @@ class MotorController:
         self._mot_a.backward()
         self._mot_b.backward()
 
-    def stop(self):
+    def stop(self, soft: bool = True):
+        """
+        モータを止める。
+        ★変更 (2026-12-06): soft=True (既定) で、STOP_RAMP_MIN_MOVE_SEC 秒以上動き続けていたときは
+        STOP_RAMP_SEC 秒かけて出力を下げてから止める (急に止まって前につんのめるのを防ぐ)。
+        回す向き (IN1/IN2) はそのままで、PWM だけを下げる。この間は呼び出し元を待たせる。
+        短い動き・すでに止まっているとき・soft=False のときは、従来どおりすぐ止める。
+        """
         with self._ramp_lock:
-            self._move_start_time        = None
+            move_start = self._move_start_time
+            self._move_start_time        = None    # ソフトスタートのスレッドはここで手を離す
             self._duty_scale_a           = 1.0
             self._duty_scale_b           = 1.0
             self._last_duty_pct_reported = None
+            a0, b0 = self._pwm_a.value, self._pwm_b.value
+            gen0 = self._move_gen
+        if (soft and move_start is not None and C.STOP_RAMP_SEC > 0
+                and time.time() - move_start >= C.STOP_RAMP_MIN_MOVE_SEC and (a0 > 0 or b0 > 0)):
+            steps = max(1, int(round(C.STOP_RAMP_SEC / C.STOP_RAMP_STEP_SEC)))
+            for i in range(1, steps + 1):
+                with self._ramp_lock:
+                    if self._move_gen != gen0:      # 下げている途中で次の動作が始まった → そちらを優先
+                        return
+                    f = 1.0 - i / steps
+                    self._pwm_a.value = a0 * f
+                    self._pwm_b.value = b0 * f
+                time.sleep(C.STOP_RAMP_SEC / steps)
+            with self._ramp_lock:
+                if self._move_gen != gen0:
+                    return
         self._pwm_a.value = 0
         self._pwm_b.value = 0
         self._mot_a.stop()
@@ -297,6 +328,25 @@ class MotorController:
         self._mot_a.backward()
         self._mot_b.forward()
 
+    def drive(self, scale_right: float, scale_left: float, label: str = "DRIVE") -> str:
+        """
+        ★追加 (2026-12-06): 両輪を前に回し、左右の出力をそれぞれ 0.0〜1.0 の倍率で指定する
+        (なめらかな操舵用)。出力はソフトスタートのデューティ比 × 倍率。
+        倍率が 0 の側のモータは止める (片輪旋回と同じ)。戻り値は label (ログ・スタック判定用)。
+        """
+        scale_right = max(0.0, min(1.0, scale_right))
+        scale_left  = max(0.0, min(1.0, scale_left))
+        self._start_move(scale_right, scale_left)
+        with self._ramp_lock:
+            # 次のソフトスタート更新 (最大 RAMP_UPDATE_INTERVAL_SEC 後) を待たずにすぐ反映する
+            if self._move_start_time is not None:
+                duty = self._duty_at(time.time() - self._move_start_time)
+                self._pwm_a.value = duty * scale_right
+                self._pwm_b.value = duty * scale_left
+        (self._mot_a.forward if scale_right > 0 else self._mot_a.stop)()
+        (self._mot_b.forward if scale_left > 0 else self._mot_b.stop)()
+        return label
+
     def turn_left_weak(self):
         self._start_move(1.0, C.WEAK_RATIO)
         self._mot_a.forward()
@@ -332,7 +382,7 @@ class MotorController:
             self.turn_right_weak();   return "TURN_R_WEAK"
 
     def close(self):
-        self.stop()
+        self.stop(soft=False)
         self._closed = True   # ★追加: バックグラウンドの _ramp_loop を終了させる
         self._pwm_a.close(); self._pwm_b.close()
         self._mot_a.close(); self._mot_b.close()

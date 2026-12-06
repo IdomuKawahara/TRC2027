@@ -74,7 +74,7 @@ grep '^VEHICLE =' main/mission/config.py
 ```python
 if VEHICLE == "old":
     # ── 1. 配線 (BCM ピン番号) ──
-    # PIN_AIN1 = 6
+    # PIN_AIN1 = 24
     ...
     pass
 ```
@@ -187,7 +187,7 @@ grep '^VEHICLE =' main/mission/config.py      # VEHICLE = "honban" になって�
 
 ### 3-2. 配線・センサの確認 (モータは動かない)
 
-`main/FIELD_CHECKLIST.md` の 0 章・1 章。配線が config.py のピン番号 (`PIN_PWMA = 13` など) と違っていたら、**config.py の上の方の値** を直します。
+`main/FIELD_CHECKLIST.md` の 0 章・1 章。配線が config.py のピン番号 (`PIN_PWMA = 18` など) と違っていたら、**config.py の上の方の値** を直します。
 
 ### 3-3. モータの向き ★モータが動きます★
 
@@ -196,6 +196,8 @@ python3 tools/motor_test.py
 ```
 
 config.py のピン番号で、本番のプログラムと同じ部品を使って動きます (ここで前に進めば `main.py` でも前に進みます)。
+
+config.py の上の方には、**過去機体で確認した配線** (2026-11-29: 左右の旋回が逆だったので A と B の組を入れ替えたもの) が入っています。本番機も同じ配線なら、何も変えずにそのまま動くはずです。W・A・D で確かめてください。
 
 | キー | 動き | 正しいときの動き | おかしいときに直す所 (config.py の上の方の値) |
 |---|---|---|---|

@@ -165,9 +165,12 @@ class TestConfigWithVehicles(unittest.TestCase):
 
     def test_old_block_values_and_derived_values(self):
         lines = ["CAM_ROTATE_180 = False", "FALL_TIMEOUT_SEC = 20", "SPEED_WEAK = 0.2", "CAM_SIZE = [640, 480]"]
+        rc, base = config_for("old")      # 今の config.py の old の中で、すでに有効になっている値の数
+        self.assertEqual(rc, 0, base)
         rc, c = config_for("old", insert=lines)
         self.assertEqual(rc, 0, c)
-        self.assertEqual((c["rot"], c["fall"], c["n"], c["size"], c["size_t"]), (False, 20, 4, [640, 480], "tuple"))
+        self.assertEqual((c["rot"], c["fall"], c["n"], c["size"], c["size_t"]),
+                         (False, 20, base["n"] + 4, [640, 480], "tuple"))
         self.assertAlmostEqual(c["weak"], 0.25, msg="SPEED_WEAK を変えたら WEAK_RATIO も計算し直す")
         rc, h = config_for("honban", insert=lines)
         self.assertEqual((rc, h["rot"], h["fall"], h["n"]), (0, True, 420, 0), "本番機には混ざらない")
@@ -189,7 +192,13 @@ class TestConfigWithVehicles(unittest.TestCase):
     def test_honban_values_equal_plain_config(self):
         self.assertEqual((C.VEHICLE_NAME, C.VEHICLE_OVERRIDES), ("honban", []))
         self.assertEqual((C.PIN_AIN1, C.CAM_ROTATE_180, C.FALL_TIMEOUT_SEC, C.WEAK_RATIO, C.BMP180_REQUIRED),
-                         (6, True, 420, 0.5, True))
+                         (24, True, 420, 0.5, True))
+
+    def test_motor_pins_left_right(self):
+        """実機の motor_test.py で確認した配線 (2026-11-29): A (右) = 18/24/23、B (左) = 13/6/5。"""
+        self.assertEqual((C.PIN_PWMA, C.PIN_AIN1, C.PIN_AIN2), (18, 24, 23))
+        self.assertEqual((C.PIN_PWMB, C.PIN_BIN1, C.PIN_BIN2), (13, 6, 5))
+        self.assertEqual(C.PIN_STBY, 11)
 
 
 class RegBNO:
@@ -408,11 +417,14 @@ class TestMeasureWriteConfig(unittest.TestCase):
         return json.loads(p.stdout.strip().splitlines()[-1])
 
     def test_write_into_old_block(self):
+        base = self.read_values("old", [])["_n"]     # すでに有効になっている old の値の数
         ok, msg = VM.write_config(self.values, "old", competition=False, path=self.path)
         self.assertTrue(ok, msg)
         got = self.read_values("old", self.values)
         self.assertEqual({k: got[k] for k in self.values}, self.values)
-        self.assertEqual(got["_n"], len(self.values))
+        # old の中に同じ名前がすでに有効で書いてあれば置き換わるので、数は base + 書いた数 以下
+        self.assertGreaterEqual(got["_n"], 1)
+        self.assertLessEqual(got["_n"], base + len(self.values))
         h = self.read_values("honban", self.values)
         self.assertEqual(h["_n"], 0, "本番機の値は変わらない")
         self.assertEqual(h["FIG8_SPIN_SEC"], C.FIG8_SPIN_SEC)

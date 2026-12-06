@@ -66,3 +66,22 @@
 - [x] test_vehicle.py 28 件 (リポジトリの config.py が honban になっているかも確認する)
 - [x] docs/VEHICLE_SETUP_GUIDE.md: 過去機体はプログラムの確認用、本番機で値を調整する進め方の手順書
 - [x] tools/motor_test.py: ピン番号の直書き (本番と前後が逆だった) をやめ、config.py のピンと MotorController を使うように。A/D で片輪ずつ確認できる
+- [x] 2026-11-29 過去機体で motor_test.py を実行 → 前後は正しく左右の旋回が逆。config.py のモータピンの A の組と B の組を入れ替え (A=右: 18/24/23、B=左: 13/6/5)。本番機も同じ配線の想定
+
+## 走行のなめらかさの改善 (2026-12-06)
+- [x] ソフトストップ: MotorController.stop() で STOP_RAMP_SEC (0.4 s) かけて出力を下げてから止める。
+      STOP_RAMP_MIN_MOVE_SEC (0.5 s) より短い動き (Phase5 の旋回パルスなど) は従来どおり即停止。
+      下げている途中で次の動作が来たらそちらを優先。stop(soft=False) で即停止 (close() はこちら)
+- [x] Phase4 のカメラ起動を別スレッドに (ConeWatcher.start_async)。起動中も GPS 誘導を続ける。失敗したら GPS だけで誘導
+- [x] なめらかな操舵 (navigation.SmoothSteering, NAV_STEER_MODE = "smooth"): ずれに比例して内側のタイヤを遅くする +
+      出力の変化の速さに上限 + 90° 以上だけ片輪旋回 (60° 未満まで続ける)。MotorController.drive(右, 左) を追加
+- [x] test/test_motion_smooth.py (16 件)。遅れ・慣性・GPS の目標方位のぶれを入れた簡単なシミュレーションで、
+      左右に振れる速さが従来の 1/4〜1/10
+- [x] test_phase5_sim の 1 周判定の回数のテストを、丸め誤差で 1 回多く回る場合も許すように修正 (前のコミットでも失敗していた)
+
+## ロスタイム削減 (2026-12-06)
+- [x] フェーズ開始の LED 点滅 (10 秒) を待たないように (logger.blink_led を裏で点滅)。Phase1・3・4・5 で各 10 秒、
+      Phase5 から Phase4 に戻るたびにも 20 秒の削減。Phase2 だけは LED_BLINK_WAIT_PHASES = (2,) で従来どおり待つ
+      (着地して落ち着くまでの待ちを兼ねている可能性があるため。Phase2 は変更しない約束)
+- [x] Phase3 の GPS 平均化 (最大 8 秒、実際は約 5 秒) を省略 (GPS_CALIB_SAMPLE_SEC = 0)。平均位置はログに出すだけで誘導に使っていなかった
+- [x] main.py の終了処理で裏の点滅を止めてから LED を閉じる

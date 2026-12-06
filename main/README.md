@@ -264,6 +264,7 @@ TRC2027/
 | `test_vehicle.py` | 機体の切り替え・機体ごとのキャリブレーション・Phase0 での扱い |
 | `test_heading_fusion.py` | 方位の融合 |
 | `test_goal_vision.py` | カメラの色検知・形の判定・超音波の 0m 判定 |
+| `test_motion_smooth.py` | ソフトストップ・カメラの別スレッド起動・なめらかな操舵 (従来の 3 段階との蛇行の比較つき) |
 | `test_stuck_recovery.py` | スタック検知と回避 (段差・轍・片輪空転・空転・壁) |
 | `test_phase4_sim.py` | Phase4 の走行シミュレーション・カメラでのゴール確定・キャリブレーション保存 |
 | `test_phase5_sim.py` | Phase5 のシミュレーション |

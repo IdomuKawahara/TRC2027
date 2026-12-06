@@ -256,6 +256,9 @@ class World2D:
         self.cam_frames = 0
 
     def motion(self):
+        if isinstance(self.cmd, tuple):      # drive(右, 左): 両輪の出力に応じて弧を描く
+            _, r, l = self.cmd
+            return self.V_FWD * (r + l) / 2, (l - r) * self.R_PIVOT
         return {None: (0, 0), "FORWARD": (self.V_FWD, 0),
                 "LEFT": (self.V_PIVOT, -self.R_PIVOT), "RIGHT": (self.V_PIVOT, self.R_PIVOT),
                 "LEFT_WEAK": (self.V_WEAK, -self.R_WEAK), "RIGHT_WEAK": (self.V_WEAK, self.R_WEAK)}[self.cmd]
@@ -332,6 +335,13 @@ class SimMotor:
     def turn_right_weak(self): self._set("RIGHT_WEAK")
     def set_forward_only(self, v): self.forward_only = v
     apply_diff = M.MotorController.apply_diff
+
+    def drive(self, right, left, label="DRIVE"):
+        self.world.cmd = ("ARC", right, left)
+        kind = label.split("(")[0]
+        if not self.history or self.history[-1] != kind:
+            self.history.append(kind)
+        return label
 
 
 class SimBNO:

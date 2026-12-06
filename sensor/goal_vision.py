@@ -700,6 +700,10 @@ class ConeWatcher:
         self._stop = threading.Event()
         self._thread = None
         self.fail_count = 0
+        # ★追加 (2026-12-06): カメラの起動を別スレッドで行う (start_async) ときの状態
+        #   "idle" → "starting" → "running" / "failed"。start() (同期) では "running" / "failed"
+        self.state = "idle"
+        self.error = None
 
     def _shoot(self):
         rgb = self.camera.capture_rgb(discard=0)
@@ -722,13 +726,51 @@ class ConeWatcher:
             self._stop.wait(max(0.0, self.interval - (time.time() - t0)))
 
     def start(self) -> bool:
+        """カメラを起動する (起動が終わるまで待つ)。"""
         if not self.camera.start():
+            self.state = "failed"
+            self.error = getattr(self.camera, "last_error", None)
             return False
+        self.state = "running"
         if self.threaded:
             self._stop.clear()
             self._thread = threading.Thread(target=self._loop, daemon=True)
             self._thread.start()
         return True
+
+    def start_async(self):
+        """
+        ★追加 (2026-12-06): カメラの起動 (picamera2 の読み込み・設定・明るさの収束待ちで
+        数秒かかる) を別スレッドで行い、すぐに戻る。呼び出し元 (Phase4 の制御ループ) は
+        その間も GPS 誘導を続けられる。起動が終わると、同じスレッドで撮影・検知を始める。
+        状態は self.state ("starting" → "running" / "failed") で分かる。
+        """
+        self._stop.clear()
+        self.state = "starting"
+
+        def boot():
+            try:
+                ok = self.camera.start()
+            except Exception as e:          # 念のため (PiCameraCapture.start は例外を出さない)
+                ok = False
+                self.error = str(e)
+            if not ok:
+                self.error = self.error or getattr(self.camera, "last_error", None)
+                self.state = "failed"
+                return
+            if self._stop.is_set():         # 起動中に止めるよう言われていた
+                self.state = "failed"
+                self.error = "起動中に停止"
+                return
+            self.state = "running"
+            self._loop()
+
+        self._thread = threading.Thread(target=boot, daemon=True)
+        self._thread.start()
+
+    @property
+    def starting(self) -> bool:
+        return self.state == "starting"
 
     def latest(self):
         """最新の (GoalDetection, 撮影時刻, 通し番号)。まだ無ければ None。"""
@@ -740,11 +782,12 @@ class ConeWatcher:
         with self._lock:
             return self._latest
 
-    def stop(self):
-        """撮影ループを止める (カメラは閉じない: Phase5 に引き継ぐため)。"""
+    def stop(self, timeout: float = 2.0):
+        """撮影ループを止める (カメラは閉じない: Phase5 に引き継ぐため)。
+        起動中 (start_async) なら、起動が終わるまで最大 timeout 秒待つ。"""
         self._stop.set()
         if self._thread is not None:
-            self._thread.join(timeout=2.0)
+            self._thread.join(timeout=max(timeout, 10.0) if self.state == "starting" else timeout)
             self._thread = None
 
     def close(self):

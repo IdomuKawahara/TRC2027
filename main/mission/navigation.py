@@ -110,3 +110,74 @@ def calc_azimuth_with_front(mag: list) -> float:
         st.g_mag_ema[2] = C.MAG_EMA_ALPHA * mag[2] + (1.0 - C.MAG_EMA_ALPHA) * st.g_mag_ema[2]
 
     return calc_azimuth(st.g_mag_ema)
+
+
+# ===========================================================================
+# ★追加 (2026-12-06): なめらかな操舵 (GPS 誘導のグネグネ走行の対策)
+# ===========================================================================
+class SmoothSteering:
+    """
+    方位のずれ diff [度] (正 = 目標が左、負 = 目標が右。apply_diff と同じ向き) から、
+    左右のタイヤの出力倍率を決める。
+
+    従来の apply_diff は「前進 / 弱旋回 / 強旋回」の 3 段階を 0.1 秒ごとに切り替えていたため、
+    方位が数度ぶれるだけで段階が行き来して蛇行していた。ここでは
+      1. ずれに比例して内側のタイヤを少しずつ遅くする (弧を描いて曲がる)
+           ずれ STEER_STRAIGHT_DEG 以内 → 両輪同じ (まっすぐ)
+           ずれ STEER_FULL_DEG       → 内側 = STEER_MIN_INNER
+      2. 出力の変化の速さに上限 (STEER_SLEW_PER_SEC) を付け、急に切り替わらないようにする
+         (左右の切り替えも、まっすぐを通ってなめらかに移る)
+      3. ずれが STEER_SPIN_ENTER_DEG 以上のときだけ片輪を止めて大きく向きを変え、
+         STEER_SPIN_EXIT_DEG 未満になるまで続ける (境目で行き来しない)。
+         ほぼ真逆 (ANGLE_180_PREFER_RIGHT_DEG 以上) では右回りに固定する (従来と同じ)。
+
+    内部の状態 curve: -1.0 (右へ最大) 〜 0 (まっすぐ) 〜 +1.0 (左へ最大)。
+    内側のタイヤの倍率 = 1 - |curve|。
+    """
+    FORWARD_LABEL_MAX = 0.10   # |curve| がこれ以下なら "FORWARD" と表示 (ほぼまっすぐ。スタック判定・方位の融合用)
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.curve = 0.0
+        self.spinning = False
+        self.spin_sign = 0
+        self.last_t = None
+
+    def target_curve(self, diff: float) -> float:
+        ad = abs(diff)
+        if self.spinning:
+            if ad < C.STEER_SPIN_EXIT_DEG:
+                self.spinning = False
+        elif ad >= C.STEER_SPIN_ENTER_DEG:
+            self.spinning = True
+            self.spin_sign = -1 if ad >= C.ANGLE_180_PREFER_RIGHT_DEG else (1 if diff > 0 else -1)
+        if self.spinning:
+            return float(self.spin_sign)
+        if ad <= C.STEER_STRAIGHT_DEG:
+            return 0.0
+        span = max(1e-6, C.STEER_FULL_DEG - C.STEER_STRAIGHT_DEG)
+        k = min(1.0, (ad - C.STEER_STRAIGHT_DEG) / span) * (1.0 - C.STEER_MIN_INNER)
+        return k if diff > 0 else -k
+
+    def update(self, diff: float, now: float):
+        """戻り値: (右タイヤの倍率, 左タイヤの倍率, 表示用の名前)"""
+        dt = C.LOOP_DT if self.last_t is None else min(0.5, max(0.0, now - self.last_t))
+        self.last_t = now
+        target = self.target_curve(diff)
+        step = C.STEER_SLEW_PER_SEC * dt
+        self.curve += max(-step, min(step, target - self.curve))
+        c = self.curve
+        inner = max(0.0, 1.0 - abs(c))
+        if c > 0:      # 左へ: 左が内側
+            right, left = 1.0, inner
+        else:          # 右へ: 右が内側
+            right, left = inner, 1.0
+        if abs(c) <= self.FORWARD_LABEL_MAX:
+            label = "FORWARD"
+        elif self.spinning and abs(c) >= 0.99:
+            label = "TURN_L_STRONG" if c > 0 else "TURN_R_STRONG"
+        else:
+            label = ("TURN_L_ARC" if c > 0 else "TURN_R_ARC") + f"({inner:.2f})"
+        return right, left, label

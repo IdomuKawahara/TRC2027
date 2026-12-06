@@ -7,6 +7,7 @@ logger.py
 """
 
 from gpiozero import LED
+import threading
 import time
 import csv
 import datetime
@@ -81,18 +82,55 @@ def save_log(log_path: Path):
 # LED 点滅 (フェーズ切り替え通知)
 # ===========================================================================
 
-def blink_led(led: LED, duration: float = C.LED_BLINK_SEC, interval: float = C.LED_BLINK_INTERVAL):
-    """
-    フェーズ切り替えのタイミングで LED を duration 秒間点滅させる。
-    ブロッキング実装 (フェーズ開始を明示的に知らせてから本処理に入るため)。
-    点滅終了後は常時点灯に戻す。
-    """
-    log(f"LED 点滅開始 ({duration:.0f} 秒) — フェーズ切り替え通知")
+_blink_stop = threading.Event()
+_blink_thread = None
+
+
+def _blink_loop(led, duration, interval, stop_event):
     t_end = time.time() + duration
-    while time.time() < t_end:
+    try:
+        while time.time() < t_end and not stop_event.is_set():
+            led.on()
+            if stop_event.wait(interval):
+                break
+            led.off()
+            if stop_event.wait(interval):
+                break
         led.on()
-        time.sleep(interval)
-        led.off()
-        time.sleep(interval)
-    led.on()
-    log("LED 点滅終了 → 常時点灯に復帰")
+    except Exception:
+        pass            # 終了処理で LED が先に閉じられた場合など
+
+
+def stop_blink(wait: bool = True):
+    """裏で続いている点滅を止める (常時点灯に戻す)。"""
+    global _blink_thread
+    _blink_stop.set()
+    if wait and _blink_thread is not None and _blink_thread is not threading.current_thread():
+        _blink_thread.join(timeout=2.0)
+    _blink_thread = None
+
+
+def blink_led(led: LED, duration: float = None, interval: float = None, wait: bool = None):
+    """
+    フェーズ切り替えのタイミングで LED を duration 秒間点滅させる。点滅終了後は常時点灯に戻す。
+    ★変更 (2026-12-06): ロスタイム削減のため、既定では点滅を裏 (別スレッド) で続けながら
+    すぐに戻る。今のフェーズが LED_BLINK_WAIT_PHASES に入っているときだけ、従来どおり
+    点滅が終わるまで待つ。前のフェーズの点滅が残っていたら止めてから始める。
+    (duration などの既定値は呼んだときの config の値を使う)
+    """
+    global _blink_thread, _blink_stop
+    duration = C.LED_BLINK_SEC if duration is None else duration
+    interval = C.LED_BLINK_INTERVAL if interval is None else interval
+    if wait is None:
+        wait = st.phase in C.LED_BLINK_WAIT_PHASES
+    stop_blink()
+    _blink_stop = threading.Event()
+    if wait:
+        log(f"LED 点滅開始 ({duration:.0f} 秒) — フェーズ切り替え通知 (終わるまで待つ)")
+        _blink_loop(led, duration, interval, _blink_stop)
+        log("LED 点滅終了 → 常時点灯に復帰")
+        return
+    log(f"LED 点滅開始 ({duration:.0f} 秒) — フェーズ切り替え通知 (待たずにフェーズの処理を始めます)")
+    _blink_thread = threading.Thread(target=_blink_loop, args=(led, duration, interval, _blink_stop),
+                                     daemon=True)
+    _blink_thread.start()
