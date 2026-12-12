@@ -63,6 +63,8 @@ class StuckDetector:
         self.anchor = None        # 判定 C: (時刻, lat, lng) 走り始めた/最後に進んだ地点
         self.last_reason = ""
         self.kind_hint = None     # "RUT" (轍型の疑い) / None
+        self.last_now = None      # ★追加 (2026-12-12): 前回 update() を呼んだ時刻 (ループが止まっていたかを見る)
+        self.gap_resets = 0       # ループが止まっていたため数え直した回数
 
     def reset(self):
         self.count = 0
@@ -86,6 +88,14 @@ class StuckDetector:
         """
         if driving is None:
             driving = forward_intent
+        # ★追加 (2026-12-12): 制御ループが止まっていた (カメラの読み込みなど) ら途中経過を捨てる。
+        #   止まっている間も時間だけは進み GPS も更新されないので、そのままだと再開直後に
+        #   「12 秒進んでいない」と誤判定する
+        if self.last_now is not None and (now - self.last_now > C.STUCK_LOOP_GAP_RESET_SEC
+                                          or now < self.last_now):
+            self.reset()
+            self.gap_resets += 1
+        self.last_now = now
         # ── A/B (従来と同じ条件・同じ閾値) ──
         is_slow_gps = (not gps_valid) or (gps_speed_mps < C.STUCK_GPS_SPEED_THRESH_MPS)
         is_stuck_acc = forward_intent and (horiz_acc < self.baseline + C.STUCK_HORIZON_ACCEL_THRESH) and is_slow_gps

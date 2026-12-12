@@ -263,7 +263,8 @@ class TestCalibrationPerVehicle(unittest.TestCase):
 class TestPhase0WithVehicle(unittest.TestCase):
     """Phase0 が、別の機体・別のセンサのキャリブレーションを書き込まないこと、BMP180 の扱い。"""
     PATCH = ("BNO055", "BMP180", "LED", "SonarSensor", "MotorController", "MicropyGPS",
-             "gps_thread_func", "set_bno_orientation", "LGPIOFactory", "Device", "log")
+             "gps_thread_func", "set_bno_orientation", "LGPIOFactory", "Device", "log",
+             "preload_camera_libs")
     CFG = ("BNO_CALIB_FILE", "LOG_DIR", "BMP180_REQUIRED", "VEHICLE_NAME", "IS_COMPETITION_VEHICLE",
            "VEHICLE_OVERRIDES", "VEHICLE_SOURCE")
 
@@ -293,6 +294,7 @@ class TestPhase0WithVehicle(unittest.TestCase):
         P0.Device = type("FakeDevice", (), {})      # 本物の gpiozero.Device.pin_factory を書き換えない
         P0.gps_thread_func = lambda *a, **k: None
         P0.set_bno_orientation = lambda *a, **k: None
+        P0.preload_camera_libs = lambda: None        # 本物の cv2 / picamera2 を読み込まない (遅いため)
         P0.log = lambda m, level="INFO": self.logs.append((level, m))
         C.LOG_DIR = self.dir / "logs"
         C.BNO_CALIB_FILE = self.dir / "bno055_calib.json"

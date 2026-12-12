@@ -26,6 +26,7 @@ TESTS = [
     ("test_stuck_recovery.py",  "スタック検知と回避"),
     ("test_phase4_sim.py",      "Phase4 (GPS 誘導) シミュレーション"),
     ("test_phase5_sim.py",      "Phase5 (カメラ最終接近) シミュレーション"),
+    ("test_heading_gap_fix.py", "カメラ起動でのループ停止・誤スタック・地磁気の異常値・ジャイロでの方位"),
 ]
 
 

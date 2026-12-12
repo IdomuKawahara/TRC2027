@@ -250,7 +250,8 @@ class SimBNO:
         a = self.BASE + (1.2 if self.world.shaking or self.world.speed > 0 else 0.0)
         return [a * 0.8, a * 0.6, 9.8]
 
-    def getGyro(self): return [0.0, 0.0, self.world.yaw_rate]
+    # 実機と同じ向き: 左回り (方位が減る) でジャイロ Z が正 (2026-12-12 の実機ログで確認)
+    def getGyro(self): return [0.0, 0.0, -self.world.yaw_rate]
     def getCalibrationStatus(self): return (3, 3, 0, 3)
 
     def getMag(self):
@@ -370,9 +371,11 @@ class TestStuckScenarios(Phase4StuckBase):
         self.assertEqual(self.recovery_actions(motor)[0], "BACKWARD")
 
     def test_two_traps_in_a_row(self):
-        # 1 つ目: 経路上の段差。2 つ目: ゴールを囲む半径 2.6m の轍 (2m 圏に入るには必ず通る)
+        # 1 つ目: 経路上の段差。2 つ目: ゴールを囲む半径 3.2m の轍 (2m 圏に入るには必ず通る)
+        #   ★変更 (2026-12-12): 2.6 → 3.2 m。轍の縁で止まっている間に GPS のばらつき (σ=0.3 m) だけで
+        #   2m 以内と出てしまい、轍から抜けずに Phase5 へ移ることがあったため (経路が変わると起きる)
         w = World(*self.START, traps=[self.trap("step", dy=-10.0),
-                                      dict(kind="rut", x=0.0, y=0.0, r=2.6, strength=2.0)])
+                                      dict(kind="rut", x=0.0, y=0.0, r=3.2, strength=2.0)])
         res, motor = self.run_p4(w)
         self.assertEqual(res, "NEAR_GOAL", self.log_text()[-1500:])
         self.assertEqual([e[0] for e in w.trap_log], ["enter", "escape", "enter", "escape"])

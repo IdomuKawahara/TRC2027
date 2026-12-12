@@ -88,6 +88,15 @@ def calc_direction_diff(azimuth: float, bearing: float) -> float:
     return diff
 
 
+def mag_is_valid(mag) -> bool:
+    """★追加 (2026-12-12): 地磁気ベクトルの大きさが地球の磁場としてありえる範囲か。"""
+    try:
+        n = math.sqrt(float(mag[0]) ** 2 + float(mag[1]) ** 2 + float(mag[2]) ** 2)
+    except (TypeError, ValueError, IndexError):
+        return False
+    return math.isfinite(n) and C.MAG_VALID_MIN_UT <= n <= C.MAG_VALID_MAX_UT
+
+
 def calc_azimuth_with_front(mag: list) -> float:
     """
     ★変更: 前方オフセット (g_front_offset_deg) の加算は、BNO055 側の
@@ -102,6 +111,12 @@ def calc_azimuth_with_front(mag: list) -> float:
     確認された。そのため、まず地磁気ベクトルへ EMA フィルタ (g_mag_ema,
     MAG_EMA_ALPHA) を適用してノイズを平滑化した上で calc_azimuth() へ渡す。
     """
+    # ★追加 (2026-12-12): 異常値 (I2C の読み取り化け・読み取りエラーの 0) は平滑化に入れない
+    if not mag_is_valid(mag):
+        st.g_mag_rejected += 1
+        if st.g_mag_ema is not None:
+            return calc_azimuth(st.g_mag_ema)   # 前の値を保つ
+        return calc_azimuth(mag)                 # まだ 1 つも正しい値が無い (計算できる値を返すだけ)
     if st.g_mag_ema is None:
         st.g_mag_ema = [float(mag[0]), float(mag[1]), float(mag[2])]
     else:

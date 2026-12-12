@@ -349,7 +349,8 @@ class SimBNO:
         self.world = world
 
     def getAcc(self): return [0.9, 0.4, 9.8]
-    def getGyro(self): return [0.0, 0.0, self.world.yaw_rate]
+    # 実機と同じ向き: 左回り (方位が減る) でジャイロ Z が正 (2026-12-12 の実機ログで確認)
+    def getGyro(self): return [0.0, 0.0, -self.world.yaw_rate]
     def getCalibrationStatus(self): return (3, 3, 0, 3)
 
     def getMag(self):

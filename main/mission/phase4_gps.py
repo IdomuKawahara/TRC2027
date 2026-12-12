@@ -54,7 +54,14 @@ def phase4_guided_run(bno: BNO055, sonar: SonarSensor,
             cog_max_age_sec=C.HEADING_COG_MAX_AGE_SEC,
             offset_alpha=C.HEADING_OFFSET_ALPHA,
             min_offset_samples=C.HEADING_MIN_OFFSET_SAMPLES,
-            outlier_deg=C.HEADING_OUTLIER_DEG)
+            outlier_deg=C.HEADING_OUTLIER_DEG,
+            gyro_avg_sec=C.HEADING_GYRO_AVG_SEC,
+            gyro_track=C.HEADING_GYRO_TRACK,
+            gyro_sign=C.HEADING_GYRO_SIGN,
+            mag_gain_straight=C.HEADING_MAG_GAIN_STRAIGHT,
+            mag_gain_turn=C.HEADING_MAG_GAIN_TURN,
+            max_dt_sec=C.HEADING_MAX_DT_SEC,
+            gyro_valid_max_dps=C.HEADING_GYRO_VALID_MAX_DPS)
     heading_est = st.g_heading_est
     blink_led(led)
     log("─" * 62)
@@ -138,10 +145,16 @@ def phase4_guided_run(bno: BNO055, sonar: SonarSensor,
             detector.reset()
             in_recovery = False
 
+    prev_loop_start = None
     try:
         while True:
             loop_start = time.time()
             elapsed    = loop_start - p4_start
+            # ★追加 (2026-12-12): 制御ループが止まっていたら記録する (その間モータは直前の指令のまま)
+            if prev_loop_start is not None and loop_start - prev_loop_start > C.STUCK_LOOP_GAP_RESET_SEC:
+                log(f"[Phase4][WARN] 制御ループが {loop_start - prev_loop_start:.1f} 秒止まっていました "
+                    f"(直前の指令={motor_cmd})。スタック判定と方位のジャイロ積分は数え直します", "WARN")
+            prev_loop_start = loop_start
 
             # ── タイムアウト判定 ──
             if elapsed > C.TIMEOUT_SEC:
@@ -350,7 +363,8 @@ def phase4_guided_run(bno: BNO055, sonar: SonarSensor,
                 watcher.close()
         print()
         log("─" * 62)
-        log(f"[Phase4] 方位の融合: {heading_est.summary()}")
+        log(f"[Phase4] 方位の融合: {heading_est.summary()}  地磁気の異常値を捨てた数={st.g_mag_rejected}  "
+            f"ジャイロの異常値を捨てた数={heading_est.gyro_rejected}")
         if cone_found:
             log("[Phase4] 結果: カメラでゴールを発見 → Phase5 へ移行")
         elif near_goal:

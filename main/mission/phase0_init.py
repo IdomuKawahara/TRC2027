@@ -22,6 +22,7 @@ from . import config as C
 from . import state as st
 from .logger import log
 from .hardware import MotorController, SonarSensor, gps_thread_func, set_bno_orientation
+from .camera import preload_camera_libs
 
 # ===========================================================================
 # フェーズ関数
@@ -143,6 +144,11 @@ def phase0_init() -> tuple:
 
     # モータ
     motor = MotorController()
+
+    # ★追加 (2026-12-12): カメラのライブラリはここで読み込んでおく (走行中に読み込むと
+    #   10 秒以上すべてのスレッドが止まり、GPS 誘導・スタック判定がおかしくなるため)
+    log("[Phase0] カメラのライブラリを読み込んでいます (Pi Zero 2 W では十数秒かかります)...")
+    preload_camera_libs()
 
     log("[Phase0] 全デバイス初期化完了")
     return bno, bmp, base_pressure, sonar, motor, led, log_path
